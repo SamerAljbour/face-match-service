@@ -1,0 +1,93 @@
+import asyncio
+from contextlib import asynccontextmanager
+from typing import Callable
+
+from fastapi import FastAPI, File, UploadFile
+from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import JSONResponse
+
+from .config import Settings, get_settings
+from .image_io import InvalidImage, UnsupportedImage, decode_image
+from .models import InferenceEngine
+from .policy import decide
+from .schemas import ModerationResult, error_result
+
+
+class ImageTooLarge(ValueError):
+    pass
+
+
+def create_app(
+    settings: Settings | None = None,
+    engine_factory: Callable[[Settings], InferenceEngine] = InferenceEngine,
+) -> FastAPI:
+    config = settings or get_settings()
+
+    @asynccontextmanager
+    async def lifespan(application: FastAPI):
+        application.state.engine = engine_factory(config)
+        application.state.load_error = None
+        application.state.semaphore = asyncio.Semaphore(config.concurrency)
+        try:
+            await run_in_threadpool(application.state.engine.load)
+        except Exception:
+            # Keep the process alive so orchestration can observe readiness=false.
+            application.state.load_error = "model_initialization_failed"
+        yield
+
+    application = FastAPI(title="Image Moderation Service", version="1.0.0", lifespan=lifespan)
+
+    @application.get("/health")
+    async def health():
+        ready = bool(application.state.engine.ready)
+        body = {"status": "ok" if ready else "not_ready", "ready": ready}
+        return JSONResponse(body, status_code=200 if ready else 503)
+
+    @application.post("/moderate", response_model=ModerationResult)
+    async def moderate(image: UploadFile = File(...)):
+        if not application.state.engine.ready:
+            return JSONResponse(error_result("service_error").model_dump(), status_code=503)
+
+        try:
+            data = await _read_limited(image, config.max_file_bytes)
+        except ImageTooLarge:
+            return JSONResponse(error_result("image_too_large").model_dump(), status_code=413)
+        finally:
+            await image.close()
+
+        async with application.state.semaphore:
+            try:
+                pil_image, rgb = await run_in_threadpool(
+                    decode_image, data, config.max_image_pixels
+                )
+                values = await run_in_threadpool(application.state.engine.moderate, pil_image, rgb)
+                return decide(values, config, application.state.engine.bundle.versions)
+            except UnsupportedImage:
+                return JSONResponse(error_result("unsupported_image").model_dump(), status_code=415)
+            except InvalidImage:
+                return JSONResponse(error_result("invalid_image").model_dump(), status_code=400)
+            except Exception:
+                return JSONResponse(
+                    error_result(
+                        "service_error", application.state.engine.bundle.versions
+                    ).model_dump(),
+                    status_code=503,
+                )
+
+    return application
+
+
+async def _read_limited(upload: UploadFile, limit: int) -> bytes:
+    chunks: list[bytes] = []
+    total = 0
+    while chunk := await upload.read(min(1024 * 1024, limit + 1 - total)):
+        total += len(chunk)
+        if total > limit:
+            await upload.close()
+            raise ImageTooLarge
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
+app = create_app()
+

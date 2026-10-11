@@ -31,6 +31,10 @@ dist/
 *.log
 *.pid
 
+# Downloaded ML weights and caches
+services/image-moderation/models/
+services/image-moderation/.cache/
+
 # Editors and operating systems
 .idea/
 .vscode/
