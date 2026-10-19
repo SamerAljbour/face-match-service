@@ -1,8 +1,9 @@
 import asyncio
+import hmac
 from contextlib import asynccontextmanager
 from typing import Callable
 
-from fastapi import FastAPI, File, UploadFile
+from fastapi import FastAPI, File, Header, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 
@@ -39,12 +40,18 @@ def create_app(
 
     @application.get("/health")
     async def health():
-        ready = bool(application.state.engine.ready)
+        ready = bool(application.state.engine.ready and config.api_key)
         body = {"status": "ok" if ready else "not_ready", "ready": ready}
         return JSONResponse(body, status_code=200 if ready else 503)
 
     @application.post("/moderate", response_model=ModerationResult)
-    async def moderate(image: UploadFile = File(...)):
+    async def moderate(
+        image: UploadFile = File(...), x_api_key: str | None = Header(default=None)
+    ):
+        if not config.api_key:
+            return JSONResponse(error_result("service_error").model_dump(), status_code=503)
+        if x_api_key is None or not hmac.compare_digest(x_api_key, config.api_key):
+            return JSONResponse({"detail": "unauthorized"}, status_code=401)
         if not application.state.engine.ready:
             return JSONResponse(error_result("service_error").model_dump(), status_code=503)
 
@@ -58,7 +65,11 @@ def create_app(
         async with application.state.semaphore:
             try:
                 pil_image, rgb = await run_in_threadpool(
-                    decode_image, data, config.max_image_pixels
+                    decode_image,
+                    data,
+                    config.max_image_pixels,
+                    config.min_image_width,
+                    config.min_image_height,
                 )
                 values = await run_in_threadpool(application.state.engine.moderate, pil_image, rgb)
                 return decide(values, config, application.state.engine.bundle.versions)

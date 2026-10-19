@@ -12,15 +12,20 @@ class ModerationResult(BaseModel):
     face_count: int | None = None
     face_confidence: float | None = None
     face_ratio: float | None = None
+    landmark_count: int | None = None
+    eyes_detected: bool | None = None
     blur_score: float | None = None
     brightness: float | None = None
+    human_photo_score: float | None = None
+    prohibited_content_score: float | None = None
+    synthetic_score: float | None = None
     nsfw_score: float | None = None
     model_versions: dict[str, str] = Field(default_factory=dict)
 
 
 def error_result(reason: str, versions: dict[str, str] | None = None) -> ModerationResult:
     return ModerationResult(
-        decision="rejected" if reason != "service_error" else "manual_review",
+        decision="rejected",
         reasons=[reason],
         model_versions=versions or {},
     )

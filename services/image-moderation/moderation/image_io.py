@@ -13,7 +13,9 @@ class UnsupportedImage(ValueError):
     pass
 
 
-def decode_image(data: bytes, max_pixels: int) -> tuple[Image.Image, np.ndarray]:
+def decode_image(
+    data: bytes, max_pixels: int, min_width: int = 1, min_height: int = 1
+) -> tuple[Image.Image, np.ndarray]:
     """Decode without trusting the filename/MIME type and normalize to RGB."""
     try:
         with warnings.catch_warnings():
@@ -21,6 +23,8 @@ def decode_image(data: bytes, max_pixels: int) -> tuple[Image.Image, np.ndarray]
             with Image.open(io.BytesIO(data)) as source:
                 if source.format not in {"JPEG", "PNG"}:
                     raise UnsupportedImage("only JPEG and PNG are accepted")
+                if source.width < min_width or source.height < min_height:
+                    raise InvalidImage("image dimensions are below the configured minimum")
                 if source.width * source.height > max_pixels:
                     raise InvalidImage("image exceeds the configured pixel limit")
                 source.verify()
