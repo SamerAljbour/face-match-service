@@ -1,4 +1,6 @@
 import io
+import time
+from contextlib import contextmanager
 from types import SimpleNamespace
 
 from fastapi.testclient import TestClient
@@ -31,10 +33,14 @@ class FakeEngine:
         )
 
 
-def make_client(**setting_overrides):
-    return TestClient(
-        create_app(Settings(api_key="test-secret", **setting_overrides), FakeEngine)
-    )
+@contextmanager
+def make_client(engine=FakeEngine, **setting_overrides):
+    with TestClient(create_app(Settings(api_key="test-secret", **setting_overrides), engine)) as client:
+        deadline = time.monotonic() + 2
+        while client.get("/moderation/health").status_code != 200:
+            assert time.monotonic() < deadline, "test engine did not become ready"
+            time.sleep(0.01)
+        yield client
 
 
 AUTH = {"X-API-Key": "test-secret"}
@@ -48,7 +54,7 @@ def jpeg_bytes():
 
 def test_health_is_ready_after_models_load():
     with make_client() as client:
-        response = client.get("/health")
+        response = client.get("/moderation/health")
 
     assert response.status_code == 200
     assert response.json() == {"status": "ok", "ready": True}
@@ -103,7 +109,8 @@ def test_model_load_failure_is_not_ready_or_approved(caplog):
 
     app = create_app(Settings(api_key="test-secret"), BrokenEngine)
     with TestClient(app) as client:
-        health = client.get("/health")
+        assert client.get("/health").status_code == 200
+        health = client.get("/moderation/health")
         response = client.post(
             "/moderate", headers=AUTH, files={"image": ("photo.jpg", jpeg_bytes())}
         )
@@ -113,7 +120,7 @@ def test_model_load_failure_is_not_ready_or_approved(caplog):
     assert response.json()["decision"] == "rejected"
     assert response.json()["reasons"] == ["service_error"]
     assert "moderation_model_initialization_failed exception_type=RuntimeError" in caplog.text
-    assert "boom" in caplog.text
+    assert "boom" not in caplog.text
 
 
 def test_inference_failure_is_not_approved(caplog):
@@ -121,7 +128,7 @@ def test_inference_failure_is_not_approved(caplog):
         def moderate(self, _pil_image, _rgb):
             raise RuntimeError("inference failed")
 
-    with TestClient(create_app(Settings(api_key="test-secret"), BrokenEngine)) as client:
+    with make_client(engine=BrokenEngine) as client:
         response = client.post(
             "/moderate", headers=AUTH, files={"image": ("photo.jpg", jpeg_bytes())}
         )
@@ -130,14 +137,18 @@ def test_inference_failure_is_not_approved(caplog):
     assert response.json()["decision"] == "rejected"
     assert response.json()["reasons"] == ["service_error"]
     assert "moderation_inference_failed exception_type=RuntimeError" in caplog.text
-    assert "inference failed" in caplog.text
+    assert "inference failed" not in caplog.text
 
 
 def test_moderation_requires_api_key():
     with make_client() as client:
         response = client.post("/moderate", files={"image": ("photo.jpg", jpeg_bytes())})
+        wrong_key = client.post(
+            "/moderate", headers={"X-API-Key": "wrong"}, files={"image": ("photo.jpg", jpeg_bytes())}
+        )
 
     assert response.status_code == 401
+    assert wrong_key.status_code == 401
 
 
 def test_small_image_is_rejected_after_content_decode():

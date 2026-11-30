@@ -8,6 +8,7 @@ from fastapi import FastAPI, File, Header, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 
+from .compare import router as compare_router
 from .config import Settings, get_settings
 from .image_io import InvalidImage, UnsupportedImage, decode_image
 from .models import InferenceEngine
@@ -31,23 +32,30 @@ def create_app(
     @asynccontextmanager
     async def lifespan(application: FastAPI):
         application.state.engine = engine_factory(config)
-        application.state.load_error = None
         application.state.semaphore = asyncio.Semaphore(config.concurrency)
-        try:
-            await run_in_threadpool(application.state.engine.load)
-        except Exception as exc:
-            # Keep the process alive so orchestration can observe readiness=false.
-            application.state.load_error = "model_initialization_failed"
-            logger.exception(
-                "moderation_model_initialization_failed exception_type=%s",
-                type(exc).__name__,
-            )
-        yield
 
-    application = FastAPI(title="Image Moderation Service", version="1.0.0", lifespan=lifespan)
+        async def load_models():
+            try:
+                await run_in_threadpool(application.state.engine.load)
+            except Exception as exc:
+                logger.error("moderation_model_initialization_failed exception_type=%s", type(exc).__name__)
+
+        loading = asyncio.create_task(load_models()) if config.api_key else None
+        try:
+            yield
+        finally:
+            if loading is not None:
+                await loading
+
+    application = FastAPI(title="Face Match and Image Moderation", version="1.0.0", lifespan=lifespan)
+    application.include_router(compare_router)
 
     @application.get("/health")
     async def health():
+        return {"status": "ok"}
+
+    @application.get("/moderation/health")
+    async def moderation_health():
         ready = bool(application.state.engine.ready and config.api_key)
         body = {"status": "ok" if ready else "not_ready", "ready": ready}
         return JSONResponse(body, status_code=200 if ready else 503)
@@ -58,7 +66,7 @@ def create_app(
     ):
         if not config.api_key:
             return JSONResponse(error_result("service_error").model_dump(), status_code=503)
-        if x_api_key is None or not hmac.compare_digest(x_api_key, config.api_key):
+        if x_api_key is None or not hmac.compare_digest(x_api_key.encode(), config.api_key.encode()):
             return JSONResponse({"detail": "unauthorized"}, status_code=401)
         if not application.state.engine.ready:
             return JSONResponse(error_result("service_error").model_dump(), status_code=503)
@@ -87,7 +95,7 @@ def create_app(
                 return JSONResponse(error_result("invalid_image").model_dump(), status_code=400)
             except Exception as exc:
                 # Do not log the upload, filename, model output, API key, or user data.
-                logger.exception(
+                logger.error(
                     "moderation_inference_failed exception_type=%s",
                     type(exc).__name__,
                 )

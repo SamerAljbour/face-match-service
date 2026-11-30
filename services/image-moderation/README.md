@@ -12,28 +12,14 @@ MIME types. Missing models and inference errors fail closed.
 ## API and deployment
 
 `POST /moderate` accepts one multipart field named `image` and requires an
-`X-API-Key` matching `MODERATION_API_KEY`. `GET /health` returns HTTP 503 until
+`X-API-Key` matching `MODERATION_API_KEY`. `GET /moderation/health` returns HTTP 503 until
 all models load and the key is configured. Approve only when the response is
 HTTP 200, `decision` is `approved`, and `reasons` is empty.
 
-Copy `.env.example` to `.env`, set a strong random API key, place the pinned
-YuNet file at the configured path, install `requirements-dev.txt`, then run:
-
-```console
-uvicorn moderation.main:app --host 127.0.0.1 --port 8000
-pytest
-```
-
-Or build the reproducible image, which downloads the pinned models:
-
-```console
-docker build -t image-moderation:2.0.0 .
-docker run --read-only --tmpfs /tmp --security-opt no-new-privileges \
-  -e MODERATION_API_KEY='a-long-random-secret' \
-  -p 127.0.0.1:8000 image-moderation:2.0.0
-```
-
-Keep the endpoint on an internal network.
+For local moderation tests, install `requirements-dev.txt` and run
+`python -m pytest` from this directory. The root Dockerfile packages the pinned
+models and the face-comparison dependencies for both routes. See the
+[root README](../../README.md) for build and deployment settings.
 
 ## User-facing reason mapping
 
