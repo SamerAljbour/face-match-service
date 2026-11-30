@@ -96,7 +96,7 @@ def test_safe_image_is_approved():
     assert response.json()["decision"] == "approved"
 
 
-def test_model_load_failure_is_not_ready_or_approved():
+def test_model_load_failure_is_not_ready_or_approved(caplog):
     class BrokenEngine(FakeEngine):
         def load(self):
             raise RuntimeError("boom")
@@ -112,9 +112,11 @@ def test_model_load_failure_is_not_ready_or_approved():
     assert response.status_code == 503
     assert response.json()["decision"] == "rejected"
     assert response.json()["reasons"] == ["service_error"]
+    assert "moderation_model_initialization_failed exception_type=RuntimeError" in caplog.text
+    assert "boom" in caplog.text
 
 
-def test_inference_failure_is_not_approved():
+def test_inference_failure_is_not_approved(caplog):
     class BrokenEngine(FakeEngine):
         def moderate(self, _pil_image, _rgb):
             raise RuntimeError("inference failed")
@@ -127,6 +129,8 @@ def test_inference_failure_is_not_approved():
     assert response.status_code == 503
     assert response.json()["decision"] == "rejected"
     assert response.json()["reasons"] == ["service_error"]
+    assert "moderation_inference_failed exception_type=RuntimeError" in caplog.text
+    assert "inference failed" in caplog.text
 
 
 def test_moderation_requires_api_key():

@@ -1,5 +1,6 @@
 import asyncio
 import hmac
+import logging
 from contextlib import asynccontextmanager
 from typing import Callable
 
@@ -12,6 +13,9 @@ from .image_io import InvalidImage, UnsupportedImage, decode_image
 from .models import InferenceEngine
 from .policy import decide
 from .schemas import ModerationResult, error_result
+
+
+logger = logging.getLogger(__name__)
 
 
 class ImageTooLarge(ValueError):
@@ -31,9 +35,13 @@ def create_app(
         application.state.semaphore = asyncio.Semaphore(config.concurrency)
         try:
             await run_in_threadpool(application.state.engine.load)
-        except Exception:
+        except Exception as exc:
             # Keep the process alive so orchestration can observe readiness=false.
             application.state.load_error = "model_initialization_failed"
+            logger.exception(
+                "moderation_model_initialization_failed exception_type=%s",
+                type(exc).__name__,
+            )
         yield
 
     application = FastAPI(title="Image Moderation Service", version="1.0.0", lifespan=lifespan)
@@ -77,7 +85,12 @@ def create_app(
                 return JSONResponse(error_result("unsupported_image").model_dump(), status_code=415)
             except InvalidImage:
                 return JSONResponse(error_result("invalid_image").model_dump(), status_code=400)
-            except Exception:
+            except Exception as exc:
+                # Do not log the upload, filename, model output, API key, or user data.
+                logger.exception(
+                    "moderation_inference_failed exception_type=%s",
+                    type(exc).__name__,
+                )
                 return JSONResponse(
                     error_result(
                         "service_error", application.state.engine.bundle.versions
