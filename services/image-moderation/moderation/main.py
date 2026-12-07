@@ -26,6 +26,7 @@ class ImageTooLarge(ValueError):
 def create_app(
     settings: Settings | None = None,
     engine_factory: Callable[[Settings], InferenceEngine] = InferenceEngine,
+    include_compare: bool = True,
 ) -> FastAPI:
     config = settings or get_settings()
 
@@ -47,8 +48,10 @@ def create_app(
             if loading is not None:
                 await loading
 
-    application = FastAPI(title="Face Match and Image Moderation", version="1.0.0", lifespan=lifespan)
-    application.include_router(compare_router)
+    title = "Face Match and Image Moderation" if include_compare else "Image Moderation"
+    application = FastAPI(title=title, version="1.0.0", lifespan=lifespan)
+    if include_compare:
+        application.include_router(compare_router)
 
     @application.get("/health")
     async def health():
@@ -122,4 +125,5 @@ async def _read_limited(upload: UploadFile, limit: int) -> bytes:
 
 
 app = create_app()
+moderation_app = create_app(include_compare=False)
 

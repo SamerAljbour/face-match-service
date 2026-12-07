@@ -17,9 +17,9 @@ all models load and the key is configured. Approve only when the response is
 HTTP 200, `decision` is `approved`, and `reasons` is empty.
 
 For local moderation tests, install `requirements-dev.txt` and run
-`python -m pytest` from this directory. The root Dockerfile packages the pinned
-models and the face-comparison dependencies for both routes. See the
-[root README](../../README.md) for build and deployment settings.
+`python -m pytest` from this directory. This directory is an independent Render
+Docker root and contains only moderation dependencies. See the
+[root README](../../README.md) for the safe two-service migration procedure.
 
 ## User-facing reason mapping
 
