@@ -2,6 +2,7 @@ services:
   - type: web
     name: tolba-face-match
     runtime: docker
+    plan: free
     rootDir: services/face-match
     dockerfilePath: ./Dockerfile
     dockerContext: .
@@ -13,6 +14,7 @@ services:
   - type: web
     name: tolba-image-moderation
     runtime: docker
+    plan: free
     rootDir: services/image-moderation
     dockerfilePath: ./Dockerfile
     dockerContext: .

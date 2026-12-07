@@ -74,14 +74,14 @@ def create_app(
         if not application.state.engine.ready:
             return JSONResponse(error_result("service_error").model_dump(), status_code=503)
 
-        try:
-            data = await _read_limited(image, config.max_file_bytes)
-        except ImageTooLarge:
-            return JSONResponse(error_result("image_too_large").model_dump(), status_code=413)
-        finally:
-            await image.close()
-
         async with application.state.semaphore:
+            try:
+                data = await _read_limited(image, config.max_file_bytes)
+            except ImageTooLarge:
+                return JSONResponse(error_result("image_too_large").model_dump(), status_code=413)
+            finally:
+                await image.close()
+
             try:
                 pil_image, rgb = await run_in_threadpool(
                     decode_image,
@@ -118,7 +118,6 @@ async def _read_limited(upload: UploadFile, limit: int) -> bytes:
     while chunk := await upload.read(min(1024 * 1024, limit + 1 - total)):
         total += len(chunk)
         if total > limit:
-            await upload.close()
             raise ImageTooLarge
         chunks.append(chunk)
     return b"".join(chunks)
