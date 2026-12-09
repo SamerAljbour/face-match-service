@@ -3,22 +3,9 @@ services:
     name: tolba-face-match
     runtime: docker
     plan: free
-    rootDir: services/face-match
     dockerfilePath: ./Dockerfile
     dockerContext: .
     healthCheckPath: /health
     envVars:
       - key: FACE_MATCH_API_KEY
-        sync: false
-
-  - type: web
-    name: tolba-image-moderation
-    runtime: docker
-    plan: free
-    rootDir: services/image-moderation
-    dockerfilePath: ./Dockerfile
-    dockerContext: .
-    healthCheckPath: /moderation/health
-    envVars:
-      - key: MODERATION_API_KEY
         sync: false

@@ -1,6 +1,6 @@
-.git
 .env
-**/.env
-**/__pycache__
-**/.pytest_cache
-**/models
+.pytest_cache
+__pycache__
+*.pyc
+tests
+
